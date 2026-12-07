@@ -122,10 +122,24 @@ export function mapUrfMoves(moves, urfIdx, inverseFrame) {
   return out;
 }
 
-/** Oriented search -> moves that solve `target` in the original frame. */
+/** Oriented search -> moves that solve `target` in the original frame, or null when lifting fails. */
 export function liftUrfSolution(target, orientedMoves, urfIdx, inverseFrame) {
-  const mapped = mapUrfMoves(orientedMoves, urfIdx, inverseFrame);
-  return inverseFrame ? invertMoves(mapped) : mapped;
+  if (!inverseFrame) {
+    const lifted =
+      urfIdx < 3
+        ? mapUrfMoves(orientedMoves, urfIdx, false)
+        : invertMoves(mapUrfMoves(orientedMoves, (urfIdx + 3) % 6, false));
+    return verifyOnCube(target, lifted) ? lifted : null;
+  }
+  const candidates = [
+    invertMoves(orientedMoves),
+    invertMoves(mapUrfMoves(orientedMoves, urfIdx, false)),
+    invertMoves(mapUrfMoves(orientedMoves, (urfIdx + 3) % 6, false)),
+  ];
+  for (const lifted of candidates) {
+    if (verifyOnCube(target, lifted)) return lifted;
+  }
+  return null;
 }
 
 export function verifyOnCube(target, moves) {

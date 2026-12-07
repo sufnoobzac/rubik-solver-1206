@@ -429,7 +429,8 @@ export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = fals
     });
     spent += res.nodes;
     if (res.moves === null) return;
-    consider(liftUrfSolution(cube, res.moves, urfIdx, inverseFrame));
+    const lifted = liftUrfSolution(cube, res.moves, urfIdx, inverseFrame);
+    if (lifted !== null) consider(lifted);
   };
 
   for (let urfIdx = 0; urfIdx < 6 && !stopAll; urfIdx++) {
