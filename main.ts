@@ -9,7 +9,7 @@ const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 /** Deterministic node budget per instance (split between forward and inverse search in solveBest). */
-const NODES_PER_CUBE = 10_000_000;
+const NODES_PER_CUBE = 15_000_000;
 
 initTables();
 
