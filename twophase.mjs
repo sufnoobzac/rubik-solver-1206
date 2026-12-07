@@ -9,6 +9,7 @@
 //                                                    moves and `nodes` search nodes; with `first`, the first one
 
 import { BASIC, Cube, invertMoves } from './cube.mjs';
+import { liftUrfSolution, urfSearchStates, verifyOnCube } from './urf.mjs';
 
 // ---------------------------------------------------------------- coordinates (cubejs's Include)
 
@@ -301,7 +302,7 @@ export function initTables() {
  * cubejs's solve does); otherwise it goes on for shorter ones until `nodes` are spent. {moves, nodes}; moves null when
  * none fits maxLength.
  */
-export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } = {}) {
+export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, earlyStopAt = 0, maxPhase1 = -1 } = {}) {
   initTables();
   const flip0 = COORD.flip.get(cube);
   const twist0 = COORD.twist.get(cube);
@@ -361,6 +362,7 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
         best = Array.from(path.subarray(0, d1 + d2));
         bestLen = d1 + d2;
         if (first) stop = true;
+        if (earlyStopAt > 0 && bestLen <= earlyStopAt) stop = true;
         return;
       }
       if (stop) return;
@@ -386,37 +388,79 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
     }
   }
 
-  for (let d1 = 0; d1 < bestLen && !stop; d1++) phase1(0, d1, flip0, twist0, slice0, 6);
+  const phase1Limit = maxPhase1 < 0 ? bestLen : Math.min(bestLen, maxPhase1);
+  for (let d1 = 0; d1 < phase1Limit && !stop; d1++) phase1(0, d1, flip0, twist0, slice0, 6);
   return { moves: best, nodes: Math.min(spent, nodes) };
 }
 
 /**
- * Like solve(), but also searches the inverse position (min2phase TRY_INVERSE) and keeps the shorter verified solution.
+ * Six URF orientations × forward/inverse (min2phase TRY_THREE_AXES + TRY_INVERSE), fixed node budget.
  */
-export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = false } = {}) {
-  const half = nodes === Infinity ? Infinity : Math.max(1, (nodes / 2) | 0);
+export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = false, earlyStopAt = 0, refine = true } = {}) {
+  initTables();
+  const states = urfSearchStates(cube);
+  const lanes = 12;
+  const perLane = nodes === Infinity ? Infinity : Math.max(250_000, (nodes / lanes) | 0);
   let best = null;
   let bestLen = maxLength + 1;
   let spent = 0;
+  let stopAll = false;
 
   const consider = (moves) => {
     if (moves === null || moves.length >= bestLen) return;
-    if (!cube.clone().apply(moves).isSolved()) return;
+    if (!verifyOnCube(cube, moves)) return;
     best = moves;
     bestLen = moves.length;
+    if (earlyStopAt > 0 && bestLen <= earlyStopAt) stopAll = true;
   };
 
-  const a = solve(cube, { maxLength, nodes: half, first });
-  spent += a.nodes;
-  consider(a.moves);
+  const runOriented = (urfIdx, inverseFrame) => {
+    if (stopAll) return;
+    const state = inverseFrame ? states[urfIdx].inverse() : states[urfIdx];
+  const remaining = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
+    const cap = nodes === Infinity ? Infinity : Math.min(perLane, remaining);
+    if (cap <= 0) return;
+    const hitEarly = earlyStopAt > 0 && bestLen <= earlyStopAt;
+    const res = solve(state, {
+      maxLength: hitEarly ? bestLen - 1 : maxLength,
+      nodes: cap,
+      first: hitEarly,
+      earlyStopAt: hitEarly ? 0 : earlyStopAt,
+    });
+    spent += res.nodes;
+    if (res.moves === null) return;
+    consider(liftUrfSolution(cube, res.moves, urfIdx, inverseFrame));
+  };
 
-  const inv = cube.inverse();
-  const b = solve(inv, { maxLength, nodes: half, first });
-  spent += b.nodes;
-  if (b.moves !== null) consider(invertMoves(b.moves));
+  for (let urfIdx = 0; urfIdx < 6 && !stopAll; urfIdx++) {
+    runOriented(urfIdx, false);
+    runOriented(urfIdx, true);
+  }
+
+  if (refine && best !== null && bestLen > 1 && !stopAll) {
+    const targetLen = bestLen - 1;
+    const refineNodes = nodes === Infinity ? Infinity : Math.max(250_000, (nodes / 6) | 0);
+    const rem = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
+    const refineCap = nodes === Infinity ? Infinity : Math.min(refineNodes, rem);
+    if (refineCap > 0) {
+      const r = solve(cube, {
+        maxLength: targetLen,
+        maxPhase1: targetLen - 1,
+        nodes: refineCap,
+        first: true,
+      });
+      spent += r.nodes;
+      consider(r.moves);
+    }
+  }
 
   if (best === null) {
-    const fallback = solve(cube, { maxLength: maxLength + 2, nodes: Math.max(half, 5_000_000), first: true });
+    const rem = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
+    const fallback = solve(cube, {
+      maxLength: maxLength + 2,
+      nodes: nodes === Infinity ? Infinity : Math.max(2_000_000, rem),
+      first: true,
+    });
     spent += fallback.nodes;
     best = fallback.moves;
   }
