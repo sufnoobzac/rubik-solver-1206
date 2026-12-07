@@ -440,12 +440,12 @@ export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = fals
   const remaining = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
     const cap = nodes === Infinity ? Infinity : Math.min(perLane, remaining);
     if (cap <= 0) return;
-    const hitEarly = earlyStopAt > 0 && bestLen <= earlyStopAt;
+    const tightenCap = earlyStopAt > 0 && bestLen <= earlyStopAt;
     const res = solve(state, {
-      maxLength: hitEarly ? bestLen - 1 : maxLength,
+      maxLength: tightenCap ? bestLen - 1 : maxLength,
       nodes: cap,
-      first: hitEarly,
-      earlyStopAt: hitEarly ? 0 : earlyStopAt,
+      first: false,
+      earlyStopAt: tightenCap ? 0 : earlyStopAt,
     });
     spent += res.nodes;
     if (res.moves === null) return;
@@ -478,9 +478,32 @@ export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = fals
     }
     const remIda = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
     if (remIda >= 400_000 && best !== null && bestLen > 1) {
-      const ida = idaSearch(cube, { goalMax: bestLen - 1, nodes: remIda });
+      const half = nodes === Infinity ? Infinity : (remIda / 2) | 0;
+      const ida = idaSearch(cube, { goalMax: bestLen - 1, nodes: half });
       spent += ida.nodes;
       if (ida.moves !== null) consider(ida.moves);
+      const rem2 = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
+      if (rem2 >= 300_000 && best !== null) {
+        // After a phase-1 prefix from the best path, try optimal phase-2 replacement.
+        let urftodlf = COORD.URFtoDLF.get(cube);
+        let frtobr = COORD.FRtoBR.get(cube);
+        let parity = cornerParity(cube);
+        let urtoul = COORD.URtoUL.get(cube);
+        let ubtodf = COORD.UBtoDF.get(cube);
+        const work = cube.clone();
+        const prefix = best.slice();
+        for (let cut = 0; cut < prefix.length && rem2 >= 300_000; cut++) {
+          if (cut > 0) work.turn(prefix[cut - 1]);
+          const lb = distanceLowerBound(work);
+          if (lb !== 0) continue;
+          const p2 = phase2Ida(work, { goalMax: bestLen - cut - 1, nodes: (rem2 / 4) | 0 });
+          spent += p2.nodes;
+          if (p2.moves !== null) {
+            const combo = prefix.slice(0, cut).concat(p2.moves);
+            consider(combo);
+          }
+        }
+      }
     }
   }
 
@@ -500,6 +523,94 @@ export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = fals
 /**
  * IDA* deepening toward `goalMax` moves; returns shortest solution found within `nodes` expansions.
  */
+/** IDA* in the phase-2 subgroup (10 moves); cube must already be in subgroup H. */
+export function phase2Ida(cube, { goalMax, nodes = Infinity } = {}) {
+  initTables();
+  if (distanceLowerBound(cube) > 0) return { moves: null, nodes: 0 };
+  let best = null;
+  let bestLen = goalMax + 1;
+  let spent = 0;
+  let stop = false;
+  const path = new Int8Array(32);
+
+  const flip0 = COORD.flip.get(cube);
+  const twist0 = COORD.twist.get(cube);
+  const frtobr0 = COORD.FRtoBR.get(cube);
+  const parity0 = cornerParity(cube);
+  const urftodlf0 = COORD.URFtoDLF.get(cube);
+  const urtoul0 = COORD.URtoUL.get(cube);
+  const ubtodf0 = COORD.UBtoDF.get(cube);
+
+  const dist2 = (urtodf, urftodlf, frtobr, parity) =>
+    Math.max(
+      T.sliceURtoDFParity[(N_SLICE2 * urtodf + frtobr) * 2 + parity],
+      T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity],
+    );
+
+  const state = cube.clone();
+  let urftodlf = urftodlf0;
+  let frtobr = frtobr0;
+  let parity = parity0;
+  let urtoul = urtoul0;
+  let ubtodf = ubtodf0;
+  let urtodf = T.merge[urtoul * 336 + ubtodf];
+
+  function applyP2(m) {
+    state.turn(m);
+    urftodlf = T.URFtoDLF[urftodlf * 18 + m];
+    frtobr = T.FRtoBR[frtobr * 18 + m];
+    parity = PARITY_MOVE[parity][m];
+    urtoul = T.URtoUL[urtoul * 18 + m];
+    ubtodf = T.UBtoDF[ubtodf * 18 + m];
+    urtodf = T.URtoDF[urtodf * 18 + m];
+  }
+
+  function dfs(depth, limit, last) {
+    if (stop) return;
+    if (++spent > nodes) {
+      stop = true;
+      return;
+    }
+    if (dist2(urtodf, urftodlf, frtobr, parity) > limit - depth) return;
+    if (state.isSolved()) {
+      if (depth < bestLen) {
+        bestLen = depth;
+        best = Array.from(path.subarray(0, depth));
+      }
+      return;
+    }
+    if (depth >= limit) return;
+    const next = NEXT2[last];
+    for (let i = 0; i < next.length; i++) {
+      const m = next[i];
+      path[depth] = m;
+      applyP2(m);
+      dfs(depth + 1, limit, (m / 3) | 0);
+      applyP2(invertMove(m));
+      if (stop) return;
+    }
+  }
+
+  for (let limit = goalMax; limit >= 0 && !stop; limit--) {
+    if (best !== null && bestLen <= limit) break;
+    urftodlf = urftodlf0;
+    frtobr = frtobr0;
+    parity = parity0;
+    urtoul = urtoul0;
+    ubtodf = ubtodf0;
+    urtodf = T.merge[urtoul * 336 + ubtodf];
+    state.cp = cube.cp.slice();
+    state.co = cube.co.slice();
+    state.ep = cube.ep.slice();
+    state.eo = cube.eo.slice();
+    dfs(0, limit, 6);
+    if (best !== null && bestLen <= limit) break;
+  }
+
+  if (best !== null && !verifyOnCube(cube, best)) return { moves: null, nodes: spent };
+  return { moves: best, nodes: spent };
+}
+
 export function idaSearch(cube, { goalMax, minGoal = 0, nodes = Infinity } = {}) {
   initTables();
   let best = null;
