@@ -8,10 +8,10 @@ import { initTables, solveBest } from './twophase.mjs';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-/** Whole-set node budget (tuned for ~12–15 s local / ~20 s on slower sandboxes). */
-const TOTAL_NODE_BUDGET = 420_000_000;
+/** Whole-set node budget (tuned for ~18–20 s local slowest run; ~20 s target on slower sandboxes). */
+const TOTAL_NODE_BUDGET = 780_000_000;
 /** Stop searching a cube once a verified solution this short is found; unspent nodes go to later cubes. */
-const EARLY_GOOD_LENGTH = 16;
+const EARLY_GOOD_LENGTH = 15;
 const MIN_CUBE_BUDGET = 3_000_000;
 
 initTables();

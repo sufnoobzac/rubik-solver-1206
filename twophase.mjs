@@ -8,7 +8,7 @@
 //   solve(cube, {maxLength, nodes, first})           {moves, nodes}: the shortest solution it found within maxLength
 //                                                    moves and `nodes` search nodes; with `first`, the first one
 
-import { BASIC, Cube, invertMoves } from './cube.mjs';
+import { BASIC, Cube, invertMove, invertMoves } from './cube.mjs';
 import { liftUrfSolution, urfSearchStates, verifyOnCube } from './urf.mjs';
 
 // ---------------------------------------------------------------- coordinates (cubejs's Include)
@@ -193,7 +193,7 @@ const IN_MOVES2 = new Uint8Array(18);
 for (const m of MOVES2) IN_MOVES2[m] = 1;
 
 /** The moves allowed after a move of face f (no face twice running, opposite faces only in the order U D, R L, F B). */
-const NEXT1 = Array.from({ length: 7 }, (_, last) => {
+export const NEXT1 = Array.from({ length: 7 }, (_, last) => {
   const out = [];
   for (let face = 0; face < 6; face++) if (last === 6 || (face !== last && face !== last - 3)) for (let p = 0; p < 3; p++) out.push(face * 3 + p);
   return Int8Array.from(out);
@@ -295,6 +295,26 @@ export function initTables() {
 }
 
 // ---------------------------------------------------------------- the search
+
+/** Admissible-style two-phase distance estimate (phase 1 or phase 2, whichever applies). */
+export function distanceLowerBound(cube) {
+  initTables();
+  const flip = COORD.flip.get(cube);
+  const twist = COORD.twist.get(cube);
+  const frtobr = COORD.FRtoBR.get(cube);
+  const slice = (frtobr / 24) | 0;
+  const d1 = Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice]);
+  if (d1 > 0) return d1;
+  const parity = cornerParity(cube);
+  const urftodlf = COORD.URFtoDLF.get(cube);
+  const urtoul = COORD.URtoUL.get(cube);
+  const ubtodf = COORD.UBtoDF.get(cube);
+  const urtodf = T.merge[urtoul * 336 + ubtodf];
+  return Math.max(
+    T.sliceURtoDFParity[(N_SLICE2 * urtodf + frtobr) * 2 + parity],
+    T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity],
+  );
+}
 
 /**
  * The shortest solution of `cube` the search finds: phase 1 by iterative deepening to the subgroup <U, D, R2, F2, L2,
@@ -439,19 +459,28 @@ export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = fals
   }
 
   if (refine && best !== null && bestLen > 1 && !stopAll) {
-    const targetLen = bestLen - 1;
-    const refineNodes = nodes === Infinity ? Infinity : Math.max(250_000, (nodes / 6) | 0);
-    const rem = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
-    const refineCap = nodes === Infinity ? Infinity : Math.min(refineNodes, rem);
-    if (refineCap > 0) {
+    let tightenRounds = 0;
+    while (!stopAll && bestLen > 1 && tightenRounds < 8) {
+      const rem = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
+      if (rem < 400_000) break;
+      const chunk = nodes === Infinity ? Infinity : Math.min(Math.max(400_000, (nodes / 10) | 0), rem);
+      const targetLen = bestLen - 1;
       const r = solve(cube, {
         maxLength: targetLen,
         maxPhase1: targetLen - 1,
-        nodes: refineCap,
-        first: true,
+        nodes: chunk,
+        first: false,
       });
       spent += r.nodes;
+      tightenRounds++;
+      if (r.moves === null || r.moves.length >= bestLen) break;
       consider(r.moves);
+    }
+    const remIda = nodes === Infinity ? Infinity : Math.max(0, nodes - spent);
+    if (remIda >= 400_000 && best !== null && bestLen > 1) {
+      const ida = idaSearch(cube, { goalMax: bestLen - 1, nodes: remIda });
+      spent += ida.nodes;
+      if (ida.moves !== null) consider(ida.moves);
     }
   }
 
@@ -465,5 +494,54 @@ export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = fals
     spent += fallback.nodes;
     best = fallback.moves;
   }
+  return { moves: best, nodes: spent };
+}
+
+/**
+ * IDA* deepening toward `goalMax` moves; returns shortest solution found within `nodes` expansions.
+ */
+export function idaSearch(cube, { goalMax, minGoal = 0, nodes = Infinity } = {}) {
+  initTables();
+  let best = null;
+  let bestLen = goalMax + 1;
+  let spent = 0;
+  let stop = false;
+  const path = new Int8Array(32);
+
+  function dfs(depth, limit, last, state) {
+    if (stop) return;
+    if (++spent > nodes) {
+      stop = true;
+      return;
+    }
+    if (distanceLowerBound(state) > limit - depth) return;
+    if (state.isSolved()) {
+      if (depth < bestLen) {
+        bestLen = depth;
+        best = Array.from(path.subarray(0, depth));
+      }
+      return;
+    }
+    if (depth >= limit) return;
+    const next = NEXT1[last];
+    for (let i = 0; i < next.length; i++) {
+      const m = next[i];
+      path[depth] = m;
+      state.turn(m);
+      dfs(depth + 1, limit, (m / 3) | 0, state);
+      state.turn(invertMove(m));
+      if (stop) return;
+    }
+  }
+
+  const work = cube.clone();
+  const start = Math.min(goalMax, bestLen - 1);
+  for (let limit = start; limit >= minGoal && !stop; limit--) {
+    if (best !== null && bestLen <= limit) break;
+    dfs(0, limit, 6, work);
+    if (best !== null && bestLen <= limit) break;
+  }
+
+  if (best !== null && !verifyOnCube(cube, best)) return { moves: null, nodes: spent };
   return { moves: best, nodes: spent };
 }
