@@ -112,6 +112,20 @@ export class Cube {
     return true;
   }
 
+  /** Group inverse: the position that undoes this one (min2phase invCubieCube). */
+  inverse() {
+    const n = new Cube();
+    for (let i = 0; i < 8; i++) {
+      n.cp[this.cp[i]] = i;
+      n.co[this.cp[i]] = (3 - this.co[i]) % 3;
+    }
+    for (let i = 0; i < 12; i++) {
+      n.ep[this.ep[i]] = i;
+      n.eo[this.ep[i]] = (2 - this.eo[i]) % 2;
+    }
+    return n;
+  }
+
   /** The facelet string (the header). */
   toFacelets() {
     const out = new Array(54);
@@ -161,6 +175,19 @@ export class Cube {
 
 /** The name of move number m: U, U2, U', R, ... */
 export const moveName = (m) => FACES[(m / 3) | 0] + ['', '2', "'"][m % 3];
+
+/** Inverse of a single move in the half-turn metric. */
+export const invertMove = (m) => {
+  const p = m % 3;
+  return p === 0 ? m + 2 : p === 2 ? m - 2 : m;
+};
+
+/** Reverse a move sequence and invert each move. */
+export const invertMoves = (moves) => {
+  const out = new Array(moves.length);
+  for (let i = moves.length - 1, j = 0; i >= 0; i--, j++) out[j] = invertMove(moves[i]);
+  return out;
+};
 
 /** A move string (moves separated by white space) as move numbers, or null when a token is no move. */
 export function parseMoves(text) {

@@ -8,7 +8,7 @@
 //   solve(cube, {maxLength, nodes, first})           {moves, nodes}: the shortest solution it found within maxLength
 //                                                    moves and `nodes` search nodes; with `first`, the first one
 
-import { BASIC, Cube } from './cube.mjs';
+import { BASIC, Cube, invertMoves } from './cube.mjs';
 
 // ---------------------------------------------------------------- coordinates (cubejs's Include)
 
@@ -388,4 +388,37 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
 
   for (let d1 = 0; d1 < bestLen && !stop; d1++) phase1(0, d1, flip0, twist0, slice0, 6);
   return { moves: best, nodes: Math.min(spent, nodes) };
+}
+
+/**
+ * Like solve(), but also searches the inverse position (min2phase TRY_INVERSE) and keeps the shorter verified solution.
+ */
+export function solveBest(cube, { maxLength = 22, nodes = Infinity, first = false } = {}) {
+  const half = nodes === Infinity ? Infinity : Math.max(1, (nodes / 2) | 0);
+  let best = null;
+  let bestLen = maxLength + 1;
+  let spent = 0;
+
+  const consider = (moves) => {
+    if (moves === null || moves.length >= bestLen) return;
+    if (!cube.clone().apply(moves).isSolved()) return;
+    best = moves;
+    bestLen = moves.length;
+  };
+
+  const a = solve(cube, { maxLength, nodes: half, first });
+  spent += a.nodes;
+  consider(a.moves);
+
+  const inv = cube.inverse();
+  const b = solve(inv, { maxLength, nodes: half, first });
+  spent += b.nodes;
+  if (b.moves !== null) consider(invertMoves(b.moves));
+
+  if (best === null) {
+    const fallback = solve(cube, { maxLength: maxLength + 2, nodes: Math.max(half, 5_000_000), first: true });
+    spent += fallback.nodes;
+    best = fallback.moves;
+  }
+  return { moves: best, nodes: spent };
 }
