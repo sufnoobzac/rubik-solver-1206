@@ -1,3 +1,4 @@
 node_modules/
-.makefun/
+.makefun/*
+!.makefun/owner.json
 *.tar.gz
